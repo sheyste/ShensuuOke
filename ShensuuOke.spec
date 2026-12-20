@@ -24,6 +24,8 @@ tmp_ret = collect_all('qrcode')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('pyfluidsynth')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+tmp_ret = collect_all('yt_dlp')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
@@ -57,7 +59,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    version='packaging/file_version_info.txt',
+    version='packaging/file_version_info.txt' if os.path.exists('packaging/file_version_info.txt') else None,
     icon=['app/resources/icons/logo.ico'],
 )
 coll = COLLECT(

@@ -107,6 +107,24 @@ python main.py
 
 ---
 
+## YouTube Karaoke (Remote Search Fallback)
+
+When a guest searches for a song on the phone remote and **5 or fewer local results** match, ShensuuOke automatically searches YouTube (appending `Karaoke` to the query and showing the top 5 results) so they can queue YouTube karaoke videos directly.
+
+### Setup
+1. Create a **YouTube Data API v3** key in [Google Cloud Console](https://console.cloud.google.com/) (enable **YouTube Data API v3** under *APIs & Services*).
+2. In ShensuuOke, open **Settings → YouTube Karaoke**, paste your API key, and click **Save**.
+
+### If YouTube asks to "Sign in to confirm you're not a robot"
+YouTube may require authenticated cookies when downloading videos with `yt-dlp`:
+1. Open **Settings → YouTube Karaoke**.
+2. Choose either:
+   - **Cookies browser**: Select a browser where you are signed into YouTube (on Windows, **Firefox** works even while open; Chrome/Edge may lock or encrypt cookies while running), **or**
+   - **cookies.txt**: Browse to an exported Netscape `cookies.txt` file.
+3. Click **Save**.
+
+---
+
 ## Running the Test Suite
 
 The automated test suite contains 72 tests covering DSP filters, equalizer curves, database migrations, stable song numbering, scanner recursion, remote server endpoints, playback queue, lyrics timing, and version bumping.
@@ -154,6 +172,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 | **Audio output error** | Go to *Audio Settings* and select your primary audio output device (e.g. Speakers / Headphones) and test with the 440 Hz tone button. |
 | **Missing songs in library** | In *Application Settings*, click **Clean missing songs** to purge deleted or renamed files, or click **Rescan** to automatically update file paths while preserving favorites and play counts. |
 | **Audio crackling / dropouts** | In *Audio Settings*, lower the output gain slightly or ensure no exclusive-mode applications are blocking PortAudio. |
+| **YouTube "Sign in to confirm you're not a robot"** | In *Settings → YouTube Karaoke*, select a **Cookies browser** where you're signed into YouTube (e.g. Firefox) or browse to an exported `cookies.txt` file, then click **Save**. |
 
 ---
 

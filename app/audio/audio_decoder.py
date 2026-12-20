@@ -28,11 +28,15 @@ def find_ffmpeg(configured: str | None = None) -> str:
 
 
 def decode_file(path: str, sample_rate: int = 44100, ffmpeg: str | None = None) -> np.ndarray:
-    if not os.path.isfile(path):
+    is_url = path.startswith(("http://", "https://"))
+    if not is_url and not os.path.isfile(path):
         raise DecodeError(f"File not found: {path}")
     exe = find_ffmpeg(ffmpeg)
-    cmd = [exe, "-v", "error", "-i", path, "-vn", "-f", "f32le", "-acodec", "pcm_f32le",
-           "-ac", "2", "-ar", str(sample_rate), "-"]
+    cmd = [exe, "-v", "error"]
+    if is_url:
+        cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+    cmd += ["-i", path, "-vn", "-f", "f32le", "-acodec", "pcm_f32le",
+            "-ac", "2", "-ar", str(sample_rate), "-"]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     p = subprocess.run(cmd, capture_output=True, creationflags=flags)
     if p.returncode != 0 or not p.stdout:

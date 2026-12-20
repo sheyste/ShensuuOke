@@ -9,6 +9,8 @@ SUPPORTED_EXT = MIDI_EXT | AUDIO_EXT | VIDEO_EXT
 
 
 def kind_of(path: str):
+    if path.startswith(("http://", "https://")):
+        return "video"
     ext = os.path.splitext(path)[1].lower()
     if ext in MIDI_EXT: return "midi"
     if ext in AUDIO_EXT: return "audio"

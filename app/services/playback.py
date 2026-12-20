@@ -159,13 +159,22 @@ class PlaybackController(QObject):
     def play_song(self, song: dict) -> bool:
         self._token += 1
         self.engine.pause()
+        if song and song.get("yt_status") == "downloading":
+            self.error.emit("YouTube video is still downloading, please wait…")
+            return False
+        if song and song.get("yt_status") == "error":
+            self._discard_failed_current()
+            self.error.emit(song.get("yt_error") or "YouTube video download failed.")
+            return False
         if song and not song.get("song_number") and song.get("id") and hasattr(self.db, "get_song_number"):
             num = self.db.get_song_number(song["id"])
             if num:
                 song["song_number"] = num
         path = song["path"]
-        if not os.path.isfile(path):
-            self.db.set_missing(song["id"], True)
+        is_url = path.startswith(("http://", "https://"))
+        if not is_url and not os.path.isfile(path):
+            if song.get("id") is not None:
+                self.db.set_missing(song["id"], True)
             self._discard_failed_current()
             self.library_changed.emit()
             self.error.emit(f"File is missing and was skipped:\n{path}")
@@ -242,7 +251,8 @@ class PlaybackController(QObject):
         self.current_lyrics = lyrics or []
         self.current_lyrics_message = msg
         self.engine.play()
-        self.db.record_play(song["id"])
+        if song.get("id") is not None:
+            self.db.record_play(song["id"])
         if announce:
             self.song_changed.emit(song)
             self.lyrics_changed.emit(lyrics, msg)
@@ -297,7 +307,8 @@ class PlaybackController(QObject):
     def _on_finished(self):
         if self.queue.repeat == "one" and self.queue.current():
             self.engine.seek(0.0); self.engine.play(); self._set_state("playing")
-            self.db.record_play(self.current["id"]); self.library_changed.emit()
+            if self.current and self.current.get("id") is not None:
+                self.db.record_play(self.current["id"]); self.library_changed.emit()
             return
         self._advance(auto=True)
 
@@ -324,9 +335,31 @@ class PlaybackController(QObject):
     def enqueue(self, songs, play_next=False):
         added = self.queue.add(songs, play_next)
         if added and self.state == "stopped":
-            item = self.queue.jump(added[0].uid)
-            if item:
-                self.play_song(item.song)
+            if added[0].song.get("yt_status") != "downloading":
+                item = self.queue.jump(added[0].uid)
+                if item:
+                    self.play_song(item.song)
+        self.queue_changed.emit()
+
+    def update_pending_youtube_song(self, pending_id: str, downloaded_song: dict | None, error: str = ""):
+        """Update a queued placeholder YouTube song once its background download finishes or fails."""
+        target = None
+        for it in self.queue.items:
+            if it.song.get("pending_id") == pending_id:
+                target = it
+                break
+        if target is None:
+            return
+        if downloaded_song:
+            target.song.update(downloaded_song)
+            target.song["yt_status"] = "ready"
+            target.song.pop("yt_error", None)
+            if self.state == "stopped" and (self.queue.current() is None or self.queue.current().uid == target.uid):
+                self.queue.jump(target.uid)
+                self.play_song(target.song)
+        else:
+            target.song["yt_status"] = "error"
+            target.song["yt_error"] = error
         self.queue_changed.emit()
 
     def reorder_queue(self, uids):          # silent: the view already shows this order

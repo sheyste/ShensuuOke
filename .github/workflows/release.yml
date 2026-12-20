@@ -1,0 +1,74 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Unpack runtime binaries and SoundFont
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "runtime/ffmpeg/ffmpeg.exe") -and (Test-Path "runtime/ffmpeg/ffmpeg.zip")) {
+            Expand-Archive -Path "runtime/ffmpeg/ffmpeg.zip" -DestinationPath "runtime/ffmpeg" -Force
+          }
+          if (-not (Test-Path "runtime/soundfonts/KaraOke_King_v2.sf2") -and (Test-Path "runtime/soundfonts/KaraOke_King_v2.zip.part1")) {
+            python -c "import io, zipfile; data = open(r'runtime/soundfonts/KaraOke_King_v2.zip.part1','rb').read() + open(r'runtime/soundfonts/KaraOke_King_v2.zip.part2','rb').read(); zipfile.ZipFile(io.BytesIO(data)).extractall(r'runtime/soundfonts')"
+          }
+
+      - name: Run tests
+        run: |
+          if (Test-Path "packaging/bump_version.py") {
+            pytest -q
+          } else {
+            pytest -q --ignore=tests/test_version_bump.py
+          }
+        shell: pwsh
+
+      - name: Build Windows executable
+        run: pyinstaller --noconfirm --clean ShensuuOke.spec
+
+      - name: Prepare release version and archive
+        id: meta
+        shell: pwsh
+        run: |
+          $ver = python -c "from app.version import __version__; print(__version__)"
+          $tag = "v$ver"
+          $existing = git tag -l $tag
+          if ($existing) {
+            $tag = "v$ver-build.${{ github.run_number }}"
+          }
+          $zipName = "ShensuuOke-$tag-windows-x64.zip"
+          Compress-Archive -Path "dist/ShensuuOke/*" -DestinationPath $zipName -Force
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "zip=$zipName" >> $env:GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ShensuuOke ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: ${{ steps.meta.outputs.zip }}

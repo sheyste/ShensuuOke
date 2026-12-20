@@ -11,6 +11,9 @@ DEFAULTS = {
     "geometry": None, "library_sort": "title", "library_desc": False,
     "lyrics_highlight_color": "#5fb7ff",
     "lyrics_highlight_offset": 0.15,
+    "youtube_api_key": "",
+    "youtube_cookies_browser": "",
+    "youtube_cookies_file": "",
 }
 
 

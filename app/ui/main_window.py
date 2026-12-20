@@ -216,6 +216,7 @@ class _RemoteBridge(QObject):
     queue_requested = Signal(object)
     control_requested = Signal(str)
     queue_action_requested = Signal(str, int)
+    youtube_ready = Signal(str, object, str)
 
 
 class MainWindow(QMainWindow):
@@ -248,11 +249,15 @@ class MainWindow(QMainWindow):
         self.remote_bridge.queue_requested.connect(self._queue_from_remote)
         self.remote_bridge.control_requested.connect(self._control_from_remote)
         self.remote_bridge.queue_action_requested.connect(self.ctl.queue_action)
+        self.remote_bridge.youtube_ready.connect(self.ctl.update_pending_youtube_song)
         self.remote = RemoteServer(db, self.remote_bridge.queue_requested.emit,
                                    queue_count_callback=lambda: len(self.ctl.queue.upcoming()),
                                    control_callback=self.remote_bridge.control_requested.emit,
                                    queue_snapshot_callback=self._queue_snapshot,
                                    queue_action_callback=self.remote_bridge.queue_action_requested.emit,
+                                   settings=settings,
+                                   error_callback=self.ctl.error.emit,
+                                   youtube_ready_callback=self.remote_bridge.youtube_ready.emit,
                                    status_callback=lambda: {
                                        "state": self.ctl.state,
                                        "title": ((self.ctl.current or {}).get("title") or
@@ -395,7 +400,8 @@ class MainWindow(QMainWindow):
         def row(it):
             s = it.song
             return {"uid": it.uid, "title": s.get("title") or s.get("filename") or "",
-                    "artist": s.get("artist") or ""}
+                    "artist": s.get("artist") or "",
+                    "yt_status": s.get("yt_status") or ""}
         q = self.ctl.queue
         cur = q.current()
         return {"current": row(cur) if cur else None, "upcoming": [row(it) for it in list(q.upcoming())]}

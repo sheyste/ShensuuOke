@@ -112,6 +112,46 @@ class AppSettingsView(QWidget):
         video_layout.addWidget(QLabel("Folder containing karaoke background videos."))
         video_layout.addLayout(video_row)
 
+        # YouTube Karaoke
+        self.yt_api_key = QLineEdit(settings.get("youtube_api_key") or "")
+        self.yt_api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.yt_api_key.setPlaceholderText("Enter YouTube Data API v3 key")
+        yt_toggle = QPushButton("Show")
+        yt_toggle.setCheckable(True)
+        yt_save = QPushButton("Save")
+        yt_row = QHBoxLayout()
+        yt_row.addWidget(self.yt_api_key, 1)
+        yt_row.addWidget(yt_toggle)
+        yt_row.addWidget(yt_save)
+        yt_box = QGroupBox("YouTube Karaoke")
+        yt_layout = QVBoxLayout(yt_box)
+        yt_hint = QLabel("Used on the remote to search YouTube karaoke when 5 or fewer local results match.")
+        yt_hint.setObjectName("muted")
+
+        self.yt_cookies_browser = QComboBox()
+        self.yt_cookies_browser.addItem("None (no browser cookies)", "")
+        for browser in ("firefox", "chrome", "edge", "brave", "opera", "vivaldi"):
+            self.yt_cookies_browser.addItem(browser.capitalize(), browser)
+        saved_browser = (settings.get("youtube_cookies_browser") or "").strip().lower()
+        for i in range(self.yt_cookies_browser.count()):
+            if self.yt_cookies_browser.itemData(i) == saved_browser:
+                self.yt_cookies_browser.setCurrentIndex(i)
+                break
+
+        self.yt_cookies_file = QLineEdit(settings.get("youtube_cookies_file") or "")
+        self.yt_cookies_file.setPlaceholderText("Optional path to cookies.txt (if browser cookies fail)")
+        yt_cookies_browse = QPushButton("Browse")
+
+        cookies_row = QHBoxLayout()
+        cookies_row.addWidget(QLabel("Cookies browser:"))
+        cookies_row.addWidget(self.yt_cookies_browser)
+        cookies_row.addWidget(self.yt_cookies_file, 1)
+        cookies_row.addWidget(yt_cookies_browse)
+
+        yt_layout.addWidget(yt_hint)
+        yt_layout.addLayout(yt_row)
+        yt_layout.addLayout(cookies_row)
+
         # Library folders
         self.folder_input = QLineEdit()
         self.folder_input.setPlaceholderText("Enter or paste folder path (e.g. D:\\Karaoke Songs)")
@@ -153,9 +193,11 @@ class AppSettingsView(QWidget):
         bl.addLayout(btn_row)
 
         self.info = QLabel(f"ShensuuOke v{__version__}  •  Database: schema v{db.version}"); self.info.setObjectName("muted")
-        lay = QVBoxLayout(self); lay.addWidget(title); lay.addWidget(video_box); lay.addWidget(box, 1); lay.addWidget(self.info)
+        lay = QVBoxLayout(self); lay.addWidget(title); lay.addWidget(video_box); lay.addWidget(yt_box); lay.addWidget(box, 1); lay.addWidget(self.info)
         self.rm_b.clicked.connect(self._rm); self.clean_b.clicked.connect(self._clean_missing); self.scan_b.clicked.connect(self._rescan)
         video_browse.clicked.connect(self._browse_video_folder); video_save.clicked.connect(self._save_video_folder)
+        yt_toggle.toggled.connect(self._toggle_yt_key_visibility); yt_save.clicked.connect(self._save_yt_api_key)
+        yt_cookies_browse.clicked.connect(self._browse_yt_cookies_file)
         self.refresh()
 
     def refresh(self):
@@ -228,6 +270,31 @@ class AppSettingsView(QWidget):
             from app.services.video_optimizer import prewarm_background_folder
             prewarm_background_folder(path)
         self.info.setText("Karaoke background video folder saved.")
+
+    def _toggle_yt_key_visibility(self, checked: bool):
+        self.yt_api_key.setEchoMode(QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password)
+        sender = self.sender()
+        if isinstance(sender, QPushButton):
+            sender.setText("Hide" if checked else "Show")
+
+    def _browse_yt_cookies_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select YouTube cookies.txt", self.yt_cookies_file.text(), "Text files (*.txt);;All files (*)"
+        )
+        if path:
+            self.yt_cookies_file.setText(os.path.normpath(path))
+
+    def _save_yt_api_key(self):
+        key = self.yt_api_key.text().strip()
+        browser = self.yt_cookies_browser.currentData() or ""
+        cookies_file = self.yt_cookies_file.text().strip()
+        if cookies_file and not os.path.isfile(cookies_file):
+            QMessageBox.warning(self, "YouTube Karaoke", f"Cookies file does not exist:\n{cookies_file}")
+            return
+        self.settings.set("youtube_api_key", key)
+        self.settings.set("youtube_cookies_browser", browser)
+        self.settings.set("youtube_cookies_file", cookies_file)
+        self.info.setText("YouTube settings saved." if key else "YouTube API key cleared (settings saved).")
 
     def _run(self, mode, paths):
         from app.services.scan_worker import ScanWorker

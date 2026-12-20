@@ -129,6 +129,13 @@ class QueuePanel(QWidget):
             for it in self.ctl.queue.items:
                 s = it.song
                 name = (s.get("title") or s.get("filename") or "") + (f" — {s['artist']}" if s.get("artist") else "")
+                yt_status = s.get("yt_status")
+                if yt_status == "downloading":
+                    name += " [Downloading…]"
+                elif yt_status == "ready":
+                    name += " [Ready]"
+                elif yt_status == "error":
+                    name += " [Download failed]"
                 if it.uid == cur:
                     prefix = "▶  "
                 elif it.uid in waiting:

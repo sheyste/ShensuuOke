@@ -58,6 +58,7 @@ class KaraokeWindow(QWidget):
         self.video_audio = None
         self._video_index = -1
         self._is_song_video = False
+        self._is_song_url = False
         if QGraphicsVideoItem is not None:
             self.video_view = _BackgroundVideoView(self._resize_video, self)
             self.video_view.setFrameStyle(0)
@@ -176,6 +177,8 @@ class KaraokeWindow(QWidget):
         if not song:
             return False
         path = song.get("path") or ""
+        if path.startswith(("http://", "https://")):
+            return True
         ext = os.path.splitext(path)[1].lower()
         if ext in (".mp4", ".mkv", ".avi", ".mov", ".webm"):
             return True
@@ -190,12 +193,14 @@ class KaraokeWindow(QWidget):
         if not self.video_player or not self.video:
             return
         path = song.get("path")
-        if not path or not os.path.isfile(path):
+        is_url = bool(path and path.startswith(("http://", "https://")))
+        if not path or (not is_url and not os.path.isfile(path)):
             self.video_player.stop()
             self.video_view.hide()
             return
-        playable_path = self._ensure_playable_video(path)
+        playable_path = path if is_url else self._ensure_playable_video(path)
         self._is_song_video = True
+        self._is_song_url = is_url
         self.lyrics.setVisible(True)
         self.lyrics.set_lyrics([], "")
         if self.btn_font_dec:
@@ -205,7 +210,8 @@ class KaraokeWindow(QWidget):
         self.video.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
         self.video_view.show()
         self._resize_video()
-        url = QUrl.fromLocalFile(playable_path)
+        url = QUrl(playable_path) if is_url else QUrl.fromLocalFile(playable_path)
+        self.video_player.setLoops(1)
         if self.video_player.source() != url:
             self.video_player.setSource(url)
         self.video_player.setPosition(0)
@@ -233,7 +239,8 @@ class KaraokeWindow(QWidget):
                 QTimer.singleShot(500, lambda: self._refresh_background_video(advance=True))
         elif status == QMediaPlayer.MediaStatus.EndOfMedia:
             if not self._is_song_video:
-                self._refresh_background_video(advance=True)
+                self.video_player.setPosition(0)
+                self.video_player.play()
             else:
                 self.video_player.pause()
 
@@ -243,7 +250,8 @@ class KaraokeWindow(QWidget):
         elif self.video_player and self.ctl.state == "playing":
             target_ms = int(position * 1000)
             cur_ms = self.video_player.position()
-            if abs(cur_ms - target_ms) > 250:
+            drift_limit = 2000 if self._is_song_url else 250
+            if abs(cur_ms - target_ms) > drift_limit:
                 self.video_player.setPosition(target_ms)
             if self.video_player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
                 self.video_player.play()
@@ -460,6 +468,7 @@ class KaraokeWindow(QWidget):
         if self.video:
             self.video.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatioByExpanding)
         self.video_view.show()
+        self.video_player.setLoops(QMediaPlayer.Loops.Infinite)
         if self.video_player.source() != url:
             self.video_player.setSource(url)
         self.video_player.play()
