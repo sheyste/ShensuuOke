@@ -65,11 +65,17 @@ jobs:
         run: |
           $ver = "${{ steps.bump.outputs.version }}"
           $tag = "v$ver"
+          if (-not (Test-Path "dist\ShensuuOke\ShensuuOke.exe")) {
+            throw "PyInstaller output not found at dist\ShensuuOke\ShensuuOke.exe"
+          }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
           }
-          & $iscc "/DMyAppVersion=$ver" "packaging\installer.iss"
+          $issPath = (Resolve-Path "packaging\installer.iss").Path
+          & $iscc "/DMyAppVersion=$ver" "$issPath"
           if ($LASTEXITCODE -ne 0) {
             throw "Inno Setup failed with exit code $LASTEXITCODE"
           }
