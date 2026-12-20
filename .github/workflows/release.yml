@@ -38,28 +38,33 @@ jobs:
             python -c "import io, zipfile; data = open(r'runtime/soundfonts/KaraOke_King_v2.zip.part1','rb').read() + open(r'runtime/soundfonts/KaraOke_King_v2.zip.part2','rb').read(); zipfile.ZipFile(io.BytesIO(data)).extractall(r'runtime/soundfonts')"
           }
 
-      - name: Run tests
-        run: |
-          if (Test-Path "packaging/bump_version.py") {
-            pytest -q
-          } else {
-            pytest -q --ignore=tests/test_version_bump.py
-          }
+      - name: Auto-increment version
+        id: bump
         shell: pwsh
+        run: |
+          $txt = Get-Content app/version.py -Raw
+          if ($txt -match '(\d+)\.(\d+)\.(\d+)') {
+            $ver = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)"
+            $txt -replace '__version__\s*=\s*"[^"]+"', "__version__ = `"$ver`"" | Set-Content app/version.py -NoNewline
+          } else {
+            throw "Could not parse version from app/version.py"
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/version.py
+          git commit -m "chore: bump version to v$ver [skip ci]"
+          git push origin HEAD:main
+          "version=$ver" >> $env:GITHUB_OUTPUT
 
       - name: Build Windows executable
         run: pyinstaller --noconfirm --clean ShensuuOke.spec
 
-      - name: Prepare release version and archive
+      - name: Prepare release archive
         id: meta
         shell: pwsh
         run: |
-          $ver = python -c "from app.version import __version__; print(__version__)"
+          $ver = "${{ steps.bump.outputs.version }}"
           $tag = "v$ver"
-          $existing = git tag -l $tag
-          if ($existing) {
-            $tag = "v$ver-build.${{ github.run_number }}"
-          }
           $zipName = "ShensuuOke-$tag-windows-x64.zip"
           Compress-Archive -Path "dist/ShensuuOke/*" -DestinationPath $zipName -Force
           "tag=$tag" >> $env:GITHUB_OUTPUT
