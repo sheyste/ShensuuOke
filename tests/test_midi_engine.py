@@ -43,6 +43,55 @@ def test_nonstandard_drum_channel_is_routed_to_percussion(tmp_path):
     assert synth.sent
     assert all(msg.channel == 9 for msg in synth.sent)
 
+def test_nonstandard_drum_channel_without_kick_is_routed_to_percussion(tmp_path):
+    p = tmp_path / "snare_hats.mid"
+    midi = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    midi.tracks.append(track)
+    for note in (42, 38, 42, 42, 82):
+        track.append(mido.Message("note_on", channel=0, note=note, velocity=90, time=0))
+        track.append(mido.Message("note_off", channel=0, note=note, time=120))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == {0}
+    synth = FakeSynth()
+    MidiSource(song, synth).read(44100)
+    assert all(msg.channel == 9 for msg in synth.sent)
+
+def test_nonstandard_tom_only_channel_is_routed_to_percussion(tmp_path):
+    p = tmp_path / "toms.kar"
+    midi = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    midi.tracks.append(track)
+    track.append(mido.MetaMessage("track_name", name="Toms", time=0))
+    for note in (41, 43, 45, 47, 43):
+        track.append(mido.Message("note_on", channel=0, note=note, velocity=90, time=0))
+        track.append(mido.Message("note_off", channel=0, note=note, time=120))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == {0}
+    synth = FakeSynth()
+    MidiSource(song, synth).read(44100)
+    assert all(msg.channel == 9 for msg in synth.sent)
+
+def test_low_register_melody_is_not_routed_to_percussion(tmp_path):
+    p = tmp_path / "low_melody.mid"
+    midi = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    midi.tracks.append(track)
+    for note in (60, 62, 64, 67, 69):
+        track.append(mido.Message("note_on", channel=0, note=note, velocity=90, time=0))
+        track.append(mido.Message("note_off", channel=0, note=note, time=120))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == set()
+    synth = FakeSynth()
+    MidiSource(song, synth).read(44100)
+    assert all(msg.channel == 0 for msg in synth.sent)
+
 def test_melodic_channel_is_not_routed_to_percussion(tmp_path):
     p = tmp_path / "melody.mid"
     midi = mido.MidiFile()

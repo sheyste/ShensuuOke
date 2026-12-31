@@ -48,6 +48,18 @@ def load_midi(path: str) -> MidiSong:
     tpb, tempo, t = max(1, getattr(mid, "ticks_per_beat", 480)), 500000, 0.0
     lyric_meta, text_meta = [], []
     percussion_notes: dict[int, list[int]] = {}
+    named_percussion_channels = set()
+    percussion_track_terms = ("drum", "percussion", "perc", "tom", "cymbal", "hi-hat", "hihat")
+    for track in mid.tracks:
+        track_names = [
+            getattr(msg, "name", "")
+            for msg in track
+            if msg.type in ("track_name", "instrument_name")
+        ]
+        if any(term in name.casefold() for name in track_names for term in percussion_track_terms):
+            named_percussion_channels.update(
+                msg.channel % 16 for msg in track if hasattr(msg, "channel")
+            )
     try:
         merged = mido.merge_tracks(mid.tracks)
     except Exception:
@@ -82,11 +94,13 @@ def load_midi(path: str) -> MidiSong:
                     song.programs.setdefault(getattr(msg, "channel", 0) % 16, msg.program)
         except Exception:
             continue
-    drum_map = set(range(35, 82))
+    drum_map = set(range(35, 85))
     drum_signature = {37, 38, 39, 40, 42, 44, 46, 49, 51, 54, 56}
     for channel, notes in percussion_notes.items():
-        if channel != 9 and len(notes) >= 4 and set(notes) <= drum_map \
-                and {35, 36}.intersection(notes) and drum_signature.intersection(notes):
+        if channel != 9 and (
+            channel in named_percussion_channels
+            or (len(notes) >= 4 and set(notes) <= drum_map and drum_signature.intersection(notes))
+        ):
             song.percussion_channels.add(channel)
     song.duration = t
     # KAR files: '@T' lines carry title, other '@' lines are headers; syllables are text events.
