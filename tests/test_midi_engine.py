@@ -26,6 +26,37 @@ def test_load_kar(tmp_path):
     assert s.lyrics[2].new_line and abs(s.lyrics[1].time - 0.5) < 1e-6
     assert s.programs[0] == 5
 
+def test_nonstandard_drum_channel_is_routed_to_percussion(tmp_path):
+    p = tmp_path / "drums.mid"
+    midi = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    midi.tracks.append(track)
+    for note in (36, 42, 38, 42):
+        track.append(mido.Message("note_on", channel=0, note=note, velocity=90, time=0))
+        track.append(mido.Message("note_off", channel=0, note=note, time=120))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == {0}
+    synth = FakeSynth()
+    MidiSource(song, synth).read(44100)
+    assert synth.sent
+    assert all(msg.channel == 9 for msg in synth.sent)
+
+def test_melodic_channel_is_not_routed_to_percussion(tmp_path):
+    p = tmp_path / "melody.mid"
+    midi = mido.MidiFile()
+    track = mido.MidiTrack()
+    midi.tracks.append(track)
+    track.append(mido.Message("note_on", channel=0, note=60, velocity=90, time=0))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == set()
+    synth = FakeSynth()
+    MidiSource(song, synth).read(1)
+    assert synth.sent[0].channel == 0
+
 def test_bad_file(tmp_path):
     p = tmp_path / "bad.mid"; p.write_bytes(b"nope")
     with pytest.raises(MidiLoadError): load_midi(str(p))

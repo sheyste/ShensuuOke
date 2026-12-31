@@ -21,6 +21,7 @@ class MidiSong:
     artist: str = ""
     channels: set = field(default_factory=set)
     programs: dict = field(default_factory=dict)  # channel -> first program number
+    percussion_channels: set = field(default_factory=set)
 
     @property
     def has_lyrics(self) -> bool:
@@ -46,6 +47,7 @@ def load_midi(path: str) -> MidiSong:
     song = MidiSong(path=path)
     tpb, tempo, t = max(1, getattr(mid, "ticks_per_beat", 480)), 500000, 0.0
     lyric_meta, text_meta = [], []
+    percussion_notes: dict[int, list[int]] = {}
     try:
         merged = mido.merge_tracks(mid.tracks)
     except Exception:
@@ -72,11 +74,20 @@ def load_midi(path: str) -> MidiSong:
             else:
                 song.events.append((t, msg))
                 if hasattr(msg, "channel"):
-                    song.channels.add(msg.channel % 16)
+                    channel = msg.channel % 16
+                    song.channels.add(channel)
+                    if msg.type == "note_on" and getattr(msg, "velocity", 0) > 0:
+                        percussion_notes.setdefault(channel, []).append(msg.note)
                 if msg.type == "program_change" and hasattr(msg, "program"):
                     song.programs.setdefault(getattr(msg, "channel", 0) % 16, msg.program)
         except Exception:
             continue
+    drum_map = set(range(35, 82))
+    drum_signature = {37, 38, 39, 40, 42, 44, 46, 49, 51, 54, 56}
+    for channel, notes in percussion_notes.items():
+        if channel != 9 and len(notes) >= 4 and set(notes) <= drum_map \
+                and {35, 36}.intersection(notes) and drum_signature.intersection(notes):
+            song.percussion_channels.add(channel)
     song.duration = t
     # KAR files: '@T' lines carry title, other '@' lines are headers; syllables are text events.
     headers = [tx[2:].strip() for _, tx in text_meta if tx.startswith("@T")]
@@ -114,6 +125,12 @@ class MidiSource:
     def set_speed(self, s: float):
         self.speed = max(0.25, min(2.0, s))   # tempo scaling only: pitch unchanged
 
+    def _send(self, msg):
+        channel = getattr(msg, "channel", None)
+        if channel in self.song.percussion_channels:
+            msg = msg.copy(channel=9)
+        self.synth.send(msg)
+
     def seek(self, seconds: float):
         seconds = max(0.0, min(seconds, self.song.duration))
         try:
@@ -126,7 +143,7 @@ class MidiSource:
             m = ev[self._i][1]
             if getattr(m, "type", "") in ("program_change", "control_change", "pitchwheel"):
                 try:
-                    self.synth.send(m)       # restore channel state, skip notes
+                    self._send(m)            # restore channel state, skip notes
                 except Exception:
                     pass
             self._i += 1
@@ -138,7 +155,7 @@ class MidiSource:
         while done < frames:
             while self._i < len(ev) and ev[self._i][0] <= self.pos + 1e-9:
                 try:
-                    self.synth.send(ev[self._i][1])
+                    self._send(ev[self._i][1])
                 except Exception:
                     pass
                 self._i += 1
