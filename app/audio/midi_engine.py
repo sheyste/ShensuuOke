@@ -167,6 +167,12 @@ class MidiSource:
         self.speed = 1.0
         self.pos = 0.0        # song-time seconds
         self._i = 0
+        self._reset_programs()
+
+    def _reset_programs(self):
+        reset = getattr(self.synth, "reset_programs", None)
+        if callable(reset):
+            reset()
 
     @property
     def duration(self): return self.song.duration
@@ -188,6 +194,7 @@ class MidiSource:
             self.synth.all_sounds_off()
         except Exception:
             pass
+        self._reset_programs()
         self._i = 0
         ev = self.song.events
         while self._i < len(ev) and ev[self._i][0] <= seconds:

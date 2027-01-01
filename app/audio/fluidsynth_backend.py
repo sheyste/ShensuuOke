@@ -204,6 +204,15 @@ class FluidSynthBackend:
                 except Exception:
                     pass
 
+    def reset_programs(self):
+        """Restore every channel to its default bank and GM program."""
+        with self._lock:
+            for ch in range(16):
+                self._synth.cc(ch, 0, 0)
+                self._synth.cc(ch, 32, 0)
+                self._synth.program_change(ch, 0)
+                self._programs[ch] = 0
+
     def render(self, frames: int) -> np.ndarray:
         """Return float32 stereo (frames, 2)."""
         if frames <= 0:

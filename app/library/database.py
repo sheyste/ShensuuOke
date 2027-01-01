@@ -48,6 +48,9 @@ MIGRATIONS = [
     ALTER TABLE songs ADD COLUMN song_number INTEGER;
     CREATE INDEX idx_songs_num ON songs(song_number);
     """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_songs_title ON songs(missing, title COLLATE NOCASE, id);
+    """,
 ]
 
 SORT_COLUMNS = {"title": "s.title COLLATE NOCASE", "artist": "s.artist COLLATE NOCASE",
@@ -221,17 +224,65 @@ class Database:
         sets = ",".join(f"{f}=?" for f in SONG_FIELDS)
         self._run(f"UPDATE songs SET path=?, {sets}, missing=0 WHERE id=?", [new_path] + vals + [song_id])
 
+    def fast_search_songs(self, search: str = "", limit: int = 60) -> list[dict]:
+        """Fast title/artist/number search without full-table ROW_NUMBER() windowing."""
+        q = (search or "").strip()
+        if not q:
+            return self.list_songs(search="", sort="title", limit=limit)
+        where, params = ["missing=0"], []
+        for term in q.split():
+            like = f"%{term.replace('%', '').replace('_', ' ')}%"
+            if term.isdigit():
+                where.append("(title LIKE ? OR artist LIKE ? OR filename LIKE ? OR song_number = ? OR CAST(song_number AS TEXT) LIKE ?)")
+                params += [like, like, like, int(term), like]
+            else:
+                where.append("(title LIKE ? OR artist LIKE ? OR filename LIKE ?)")
+                params += [like, like, like]
+        sql = (
+            "SELECT * FROM songs WHERE " + " AND ".join(where) +
+            " ORDER BY title COLLATE NOCASE ASC, id ASC LIMIT ?"
+        )
+        rows = self._all(sql, params + [int(limit)])
+        if q.isdigit():
+            by_num = self.get_song_by_number(int(q))
+            if by_num and not any(r["id"] == by_num["id"] for r in rows):
+                rows.insert(0, by_num)
+                rows = rows[:int(limit)]
+        # Fill fallback song_number only if any returned row has NULL song_number
+        if any(r.get("song_number") is None for r in rows):
+            for r in rows:
+                if r.get("song_number") is None:
+                    r["song_number"] = self.get_song_number(r["id"])
+        return rows
+
     def list_songs(self, search="", sort="title", descending=False, favorites_only=False,
                    recent_only=False, limit=None, offset=None, include_missing=False):
+        if (not search.strip() and sort == "title" and not descending and not favorites_only
+                and not recent_only and not include_missing and limit):
+            off = max(0, int(offset or 0))
+            rows = self._all(
+                "SELECT * FROM songs WHERE missing=0 ORDER BY title COLLATE NOCASE ASC, id ASC LIMIT ? OFFSET ?",
+                (int(limit), off),
+            )
+            for idx, r in enumerate(rows, start=off + 1):
+                if r.get("song_number") is None:
+                    r["song_number"] = idx
+            return rows
+
         where, params = [], []
         if not include_missing:
             where.append("s.missing=0")
         if search.strip():
             for term in search.split():
                 like = f"%{term.replace('%', '').replace('_', ' ')}%"
-                where.append("(s.title LIKE ? OR s.artist LIKE ? OR s.filename LIKE ? "
-                             "OR s.format LIKE ? OR s.path LIKE ?)")
-                params += [like] * 5
+                if term.isdigit():
+                    where.append("(s.title LIKE ? OR s.artist LIKE ? OR s.filename LIKE ? "
+                                 "OR s.format LIKE ? OR s.path LIKE ? OR n._num = ? OR CAST(n._num AS TEXT) LIKE ?)")
+                    params += [like] * 5 + [int(term), like]
+                else:
+                    where.append("(s.title LIKE ? OR s.artist LIKE ? OR s.filename LIKE ? "
+                                 "OR s.format LIKE ? OR s.path LIKE ?)")
+                    params += [like] * 5
         if favorites_only:
             where.append("s.favorite=1")
         if recent_only:
@@ -301,9 +352,14 @@ class Database:
         if search.strip():
             for term in search.split():
                 like = f"%{term.replace('%', '').replace('_', ' ')}%"
-                where.append("(s.title LIKE ? OR s.artist LIKE ? OR s.filename LIKE ? "
-                             "OR s.format LIKE ? OR s.path LIKE ?)")
-                params += [like] * 5
+                if term.isdigit():
+                    where.append("(s.title LIKE ? OR s.artist LIKE ? OR s.filename LIKE ? "
+                                 "OR s.format LIKE ? OR s.path LIKE ? OR n._num = ? OR CAST(n._num AS TEXT) LIKE ?)")
+                    params += [like] * 5 + [int(term), like]
+                else:
+                    where.append("(s.title LIKE ? OR s.artist LIKE ? OR s.filename LIKE ? "
+                                 "OR s.format LIKE ? OR s.path LIKE ?)")
+                    params += [like] * 5
         s_val = int(seed) if seed is not None else 1013904223
         mult = (s_val * 1103515245 + 12345) & 0x7FFFFFFF
         if mult % 2 == 0:

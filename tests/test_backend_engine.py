@@ -70,6 +70,16 @@ def test_kick_drum_velocity_punch_boost():
     assert calls[0][3] > 90
 
 
+def test_reset_programs_restores_default_bank_and_program():
+    be = backend()
+    be.send(NS(type="program_change", channel=9, program=24))
+    be.reset_programs()
+    assert be._programs == {ch: 0 for ch in range(16)}
+    assert ("cc", 9, 0, 0) in be._synth.calls
+    assert ("cc", 9, 32, 0) in be._synth.calls
+    assert ("pc", 9, 0) in be._synth.calls
+
+
 def test_missing_native_library_gives_clear_error():
     from app.audio.fluidsynth_backend import FluidSynthBackend, SynthError
     monkeypatch_target = sys.modules.pop("fluidsynth", None)

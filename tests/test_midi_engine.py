@@ -18,6 +18,7 @@ class FakeSynth:
     def send(self, msg): self.sent.append(msg)
     def render(self, n): return np.zeros((n, 2), np.float32)
     def all_sounds_off(self): self.cleared += 1
+    def reset_programs(self): self.program_resets = getattr(self, "program_resets", 0) + 1
 
 def test_load_kar(tmp_path):
     p = tmp_path / "a.kar"; make_kar(str(p)); s = load_midi(str(p))
@@ -207,6 +208,7 @@ def test_seek_and_finish(tmp_path):
     p = tmp_path / "a.mid"; make_kar(str(p)); s = load_midi(str(p))
     src = MidiSource(s, FakeSynth(), 44100); src.seek(0.75)
     assert src.synth.cleared == 1 and all(m.type != "note_on" for m in src.synth.sent)
+    assert src.synth.program_resets == 2
     done = False
     for _ in range(200):
         _, done = src.read(1024)
