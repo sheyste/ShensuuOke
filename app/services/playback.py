@@ -195,6 +195,7 @@ class PlaybackController(QObject):
                     "filename": os.path.basename(path),
                     "title": ms.title or song.get("title") or os.path.splitext(os.path.basename(path))[0],
                     "artist": ms.artist or song.get("artist") or "",
+                    "song_number": song.get("song_number"),
                     "format": os.path.splitext(path)[1].lstrip(".").upper(),
                     "duration": ms.duration,
                     "size": st.st_size,

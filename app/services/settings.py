@@ -10,7 +10,7 @@ DEFAULTS = {
     "karaoke_font_size": 54, "karaoke_bg": "#000000", "karaoke_video_folder": "",
     "geometry": None, "library_sort": "title", "library_desc": False,
     "lyrics_highlight_color": "#5fb7ff",
-    "lyrics_highlight_offset": 0.15,
+    "lyrics_highlight_offset": 0.0,
     "youtube_api_key": "",
     "youtube_cookies_browser": "",
     "youtube_cookies_file": "",

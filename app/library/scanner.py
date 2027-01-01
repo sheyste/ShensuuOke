@@ -4,7 +4,13 @@ import hashlib
 import os
 import time
 from dataclasses import dataclass, field
-from .metadata import SUPPORTED_EXT, index_metadata, read_metadata
+from .metadata import (
+    SUPPORTED_EXT,
+    format_numbered_filename,
+    index_metadata,
+    parse_song_filename,
+    read_metadata,
+)
 
 
 class ScanError(RuntimeError):
@@ -135,11 +141,13 @@ def refresh_missing(db, result=None) -> int:
 
 
 def scan_folder(db, folder, reader=read_metadata, progress=None, cancel=None, remember=True,
-                result=None, lazy=None) -> ScanResult:
+                result=None, lazy=None, rename_unnumbered=None) -> ScanResult:
     if not os.path.isdir(folder):
         raise ScanError(f"Folder not found: {folder}")
     if lazy is None:
         lazy = (reader is read_metadata)
+    if rename_unnumbered is None:
+        rename_unnumbered = (reader is read_metadata)
     own = result is None
     result = result or ScanResult()
     before = _missing_ids(db)
@@ -194,7 +202,20 @@ def scan_folder(db, folder, reader=read_metadata, progress=None, cancel=None, re
         to_insert.clear()
         to_update.clear()
 
-    for path, name, st in _iter_supported_files(folder, SUPPORTED_EXT):
+    scanned_files = list(_iter_supported_files(folder, SUPPORTED_EXT))
+    used_numbers = set()
+    next_num = 1
+    if rename_unnumbered:
+        if hasattr(db, "used_song_numbers"):
+            used_numbers.update(db.used_song_numbers())
+        for p, _, _ in scanned_files:
+            n, _, _ = parse_song_filename(p)
+            if n is not None:
+                used_numbers.add(n)
+        if used_numbers:
+            next_num = max(used_numbers) + 1
+
+    for path, name, st in scanned_files:
         if cancel and cancel():
             result.cancelled = True
             flush_batch()
@@ -204,17 +225,47 @@ def scan_folder(db, folder, reader=read_metadata, progress=None, cancel=None, re
             result.errors.append((path, "Cannot access file."))
             continue
 
-        last_path = path
         norm_p = os.path.normcase(os.path.abspath(path))
-        found_norm_paths.add(norm_p)
-        count += 1
-
         existing = existing_map.get(path)
         if existing is None:
             existing = norm_existing.get(norm_p)
 
-        if (existing and existing["size"] == st.st_size and existing["mtime"] is not None
-                and abs(existing["mtime"] - st.st_mtime) < 1e-3 and not existing["missing"]):
+        num, parsed_title, parsed_artist = parse_song_filename(path)
+        renamed_from_existing = False
+        if rename_unnumbered and num is None:
+            while next_num in used_numbers:
+                next_num += 1
+            assigned_num = next_num
+            used_numbers.add(assigned_num)
+            next_num += 1
+            ext = os.path.splitext(path)[1]
+            new_name = format_numbered_filename(
+                assigned_num,
+                parsed_title or os.path.splitext(name)[0],
+                parsed_artist,
+                ext,
+            )
+            new_path = os.path.join(os.path.dirname(path), new_name)
+            if new_path != path and not os.path.exists(new_path):
+                try:
+                    os.rename(path, new_path)
+                    path = new_path
+                    name = new_name
+                    num = assigned_num
+                    norm_p = os.path.normcase(os.path.abspath(path))
+                    if existing is not None and existing.get("id") is not None:
+                        renamed_from_existing = True
+                except OSError as e:
+                    result.errors.append((path, f"Cannot rename file: {e}"))
+
+        last_path = path
+        found_norm_paths.add(norm_p)
+        count += 1
+
+        if (not renamed_from_existing and existing and existing["size"] == st.st_size
+                and existing["mtime"] is not None
+                and abs(existing["mtime"] - st.st_mtime) < 1e-3 and not existing["missing"]
+                and existing.get("song_number") == num):
             result.unchanged += 1
         else:
             try:
@@ -222,9 +273,14 @@ def scan_folder(db, folder, reader=read_metadata, progress=None, cancel=None, re
             except Exception as e:
                 result.errors.append((path, f"Error reading metadata: {e}"))
                 continue
+            if info.get("song_number") is None and num is not None:
+                info["song_number"] = num
             info.update(size=st.st_size, mtime=st.st_mtime,
                         fingerprint=None if lazy else fingerprint(path))
-            if existing is None:
+            if renamed_from_existing and existing is not None:
+                db.relocate_song(existing["id"], path, info)
+                result.updated += 1
+            elif existing is None:
                 moved = db.find_missing_by_fingerprint(info["fingerprint"]) if not lazy else None
                 if moved:
                     db.relocate_song(moved["id"], path, info)

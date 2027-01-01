@@ -339,19 +339,14 @@ class KaraokeWindow(QWidget):
 
     def _on_state_changed(self, state):
         if state == "stopped":
+            was_song_video = self._is_song_video
             self._sync_display()
             if self.video_player:
-                self.video_player.stop()
-                if self._is_song_video:
-                    self.video_view.hide()
-                    self._is_song_video = False
-                    self.lyrics.setVisible(True)
-                    if self.btn_font_dec:
-                        self.btn_font_dec.setVisible(True)
-                    if self.btn_font_inc:
-                        self.btn_font_inc.setVisible(True)
-                    if self.video:
-                        self.video.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+                if was_song_video:
+                    self.video_player.stop()
+                self._is_song_video = False
+                self._is_song_url = False
+                self._refresh_background_video()
             self.controls.setVisible(True)
         elif state == "paused":
             if self.video_player:

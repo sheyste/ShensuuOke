@@ -2,9 +2,28 @@
 from __future__ import annotations
 import math
 from dataclasses import dataclass, field
+import re
 import numpy as np
 import mido
 from app.utils.lyrics import LyricEvent
+
+_PERCUSSION_NAME_RE = re.compile(
+    r"\b(?:drum|drums|percussion|perc|rhythm|kit|kick|snare|tom|toms|"
+    r"cymbal|cymbals|hi-?hat|clap|rim|ride|crash|shaker|tambourine|"
+    r"cowbell|conga|bongo|surdo|metronome|dr\d+)\b",
+    re.IGNORECASE,
+)
+
+
+def _gs_sysex_channel(part_byte: int) -> int | None:
+    """Map Roland GS block 0x10..0x1F part byte to 0-based MIDI channel."""
+    if part_byte == 0x10:
+        return 9
+    if 0x11 <= part_byte <= 0x19:
+        return part_byte - 0x11
+    if 0x1A <= part_byte <= 0x1F:
+        return part_byte - 0x10
+    return None
 
 
 class MidiLoadError(RuntimeError):
@@ -49,14 +68,14 @@ def load_midi(path: str) -> MidiSong:
     lyric_meta, text_meta = [], []
     percussion_notes: dict[int, list[int]] = {}
     named_percussion_channels = set()
-    percussion_track_terms = ("drum", "percussion", "perc", "tom", "cymbal", "hi-hat", "hihat")
+    explicit_percussion_channels = set()
     for track in mid.tracks:
         track_names = [
             getattr(msg, "name", "")
             for msg in track
             if msg.type in ("track_name", "instrument_name")
         ]
-        if any(term in name.casefold() for name in track_names for term in percussion_track_terms):
+        if any(_PERCUSSION_NAME_RE.search(name) for name in track_names):
             named_percussion_channels.update(
                 msg.channel % 16 for msg in track if hasattr(msg, "channel")
             )
@@ -92,14 +111,32 @@ def load_midi(path: str) -> MidiSong:
                         percussion_notes.setdefault(channel, []).append(msg.note)
                 if msg.type == "program_change" and hasattr(msg, "program"):
                     song.programs.setdefault(getattr(msg, "channel", 0) % 16, msg.program)
+                elif msg.type == "control_change" and getattr(msg, "control", None) == 0:
+                    if getattr(msg, "value", None) in (120, 126, 127):
+                        explicit_percussion_channels.add(getattr(msg, "channel", 0) % 16)
+                elif msg.type == "sysex":
+                    # Roland GS Rhythm Part: F0 41 <dev> 42 12 40 <10..1F> 15 <01|02> <sum> F7
+                    data = getattr(msg, "data", ())
+                    if len(data) >= 9 and data[0] == 0x41 and data[2:5] == (0x42, 0x12, 0x40):
+                        if 0x10 <= data[5] <= 0x1F and data[6] == 0x15 and data[7] in (1, 2):
+                            gs_ch = _gs_sysex_channel(data[5])
+                            if gs_ch is not None:
+                                explicit_percussion_channels.add(gs_ch)
         except Exception:
             continue
     drum_map = set(range(35, 85))
     drum_signature = {37, 38, 39, 40, 42, 44, 46, 49, 51, 54, 56}
+    has_standard_drums = 9 in song.channels
+    for channel in explicit_percussion_channels | named_percussion_channels:
+        if channel != 9:
+            song.percussion_channels.add(channel)
     for channel, notes in percussion_notes.items():
         if channel != 9 and (
-            channel in named_percussion_channels
-            or (len(notes) >= 4 and set(notes) <= drum_map and drum_signature.intersection(notes))
+            not has_standard_drums
+            and channel not in song.programs
+            and len(notes) >= 4
+            and set(notes) <= drum_map
+            and drum_signature.intersection(notes)
         ):
             song.percussion_channels.add(channel)
     song.duration = t

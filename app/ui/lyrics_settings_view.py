@@ -158,7 +158,8 @@ class LyricsSettingsView(QWidget):
         timing_layout = QHBoxLayout(timing_box)
         timing_layout.setSpacing(14)
 
-        cur_offset_ms = int(round(float(self.settings.get("lyrics_highlight_offset") or 0.15) * 1000))
+        raw_offset = self.settings.get("lyrics_highlight_offset")
+        cur_offset_ms = int(round(float(0.0 if raw_offset is None else raw_offset) * 1000))
         self.timing_slider = QSlider(Qt.Orientation.Horizontal)
         self.timing_slider.setRange(0, 500)
         self.timing_slider.setSingleStep(25)
@@ -319,8 +320,8 @@ class LyricsSettingsView(QWidget):
         self.preview_lyrics.highlight_offset = offset_sec
 
     def _reset_timing(self):
-        self.timing_slider.setValue(150)
-        self._on_timing_changed(150)
+        self.timing_slider.setValue(0)
+        self._on_timing_changed(0)
 
 
 

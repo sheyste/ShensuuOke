@@ -118,6 +118,44 @@ def test_app_settings_view_add_folder(tmp_path):
     assert "Folder already in library" in view.info.text()
 
 
+def test_scan_uses_existing_song_number_and_renames_unnumbered(tmp_path):
+    from app.library.metadata import parse_song_filename
+
+    numbered = tmp_path / "000010 - Good Times  Bad Times - Led Zeppelin.mid"
+    unnumbered = tmp_path / "Ashe - Stop the wedding.mid"
+    numbered.write_bytes(b"MThd\x00\x00\x00\x06\x00\x01\x00\x01\x01\xe0")
+    unnumbered.write_bytes(b"MThd\x00\x00\x00\x06\x00\x01\x00\x01\x01\xe0")
+
+    assert parse_song_filename(str(numbered)) == (10, "Good Times  Bad Times", "Led Zeppelin")
+    assert parse_song_filename(str(unnumbered)) == (None, "Stop the wedding", "Ashe")
+
+    db = Database()
+    res = scanner.scan_folder(db, str(tmp_path))
+    assert res.added == 2
+
+    # Already-numbered file keeps its number and filename
+    assert numbered.exists()
+    s10 = db.get_song_by_number(10)
+    assert s10 is not None
+    assert s10["title"] == "Good Times  Bad Times"
+    assert s10["artist"] == "Led Zeppelin"
+
+    # Unnumbered file is renamed to <6-digit num> - <Title> - <Artist>.mid
+    expected_renamed = tmp_path / "000011 - Stop the wedding - Ashe.mid"
+    assert not unnumbered.exists()
+    assert expected_renamed.exists()
+    s11 = db.get_song_by_number(11)
+    assert s11 is not None
+    assert s11["title"] == "Stop the wedding"
+    assert s11["artist"] == "Ashe"
+    assert s11["filename"] == "000011 - Stop the wedding - Ashe.mid"
+
+    # Rescanning does not re-rename or duplicate
+    res2 = scanner.scan_folder(db, str(tmp_path))
+    assert res2.unchanged == 2
+    assert res2.added == 0
+
+
 def test_rescan_updates_song_libraries_and_removes_missing(tmp_path):
     make(tmp_path)
     d = Database()

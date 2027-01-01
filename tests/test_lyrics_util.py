@@ -56,12 +56,12 @@ def test_lyrics_settings_and_color_propagation():
     assert settings.get("lyrics_highlight_color") == "#ff4081"
     assert view.highlight_color == "#ff4081"
 
-    assert view.highlight_offset == 0.15
+    assert view.highlight_offset == 0.0
     settings_view._on_timing_changed(200)
     assert settings.get("lyrics_highlight_offset") == 0.2
     assert view.highlight_offset == 0.2
     settings_view._reset_timing()
-    assert settings_view.timing_slider.value() == 150
+    assert settings_view.timing_slider.value() == 0
 
 
 def test_lyrics_intro_title_and_countdown():

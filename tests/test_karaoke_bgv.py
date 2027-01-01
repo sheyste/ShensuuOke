@@ -65,3 +65,10 @@ def test_bgv_loops_until_next_song(tmp_path, monkeypatch):
     kw._on_song_changed(_make_song(2, "Song Two"))
     assert kw._video_index == (idx_song1 + 1) % 2
     assert calls["loops"][-1] == QMediaPlayer.Loops.Infinite
+
+    # When playback stops (Select a song), BGV should still be active/playing
+    play_before_stop = calls["play_count"]
+    kw._is_song_video = True
+    kw._on_state_changed("stopped")
+    assert kw._is_song_video is False
+    assert calls["play_count"] == play_before_stop + 1

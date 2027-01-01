@@ -106,6 +106,91 @@ def test_melodic_channel_is_not_routed_to_percussion(tmp_path):
     MidiSource(song, synth).read(1)
     assert synth.sent[0].channel == 0
 
+
+def test_bass_and_timpani_channels_are_not_routed_to_percussion(tmp_path):
+    p = tmp_path / "bass_and_drums.mid"
+    midi = mido.MidiFile(ticks_per_beat=480)
+
+    bass = mido.MidiTrack()
+    midi.tracks.append(bass)
+    bass.append(mido.Message("program_change", channel=6, program=47, time=0))
+    for note in (36, 38, 40, 41, 43, 45, 48):
+        bass.append(mido.Message("note_on", channel=6, note=note, velocity=90, time=0))
+        bass.append(mido.Message("note_off", channel=6, note=note, time=120))
+
+    drums = mido.MidiTrack()
+    midi.tracks.append(drums)
+    drums.append(mido.Message("note_on", channel=9, note=55, velocity=100, time=0))
+    drums.append(mido.Message("note_off", channel=9, note=55, time=120))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == set()
+
+
+def test_secondary_drum_channel_kick_snare_is_routed_to_percussion(tmp_path):
+    p = tmp_path / "secondary_drums.mid"
+    midi = mido.MidiFile(ticks_per_beat=480)
+
+    ch9 = mido.MidiTrack()
+    midi.tracks.append(ch9)
+    ch9.append(mido.Message("note_on", channel=9, note=42, velocity=90, time=0))
+    ch9.append(mido.Message("note_off", channel=9, note=42, time=120))
+
+    kick = mido.MidiTrack()
+    midi.tracks.append(kick)
+    kick.append(mido.MetaMessage("track_name", name=" 35 Kick 2 ", time=0))
+    kick.append(mido.Message("program_change", channel=10, program=25, time=0))
+    kick.append(mido.Message("note_on", channel=10, note=35, velocity=100, time=0))
+    kick.append(mido.Message("note_off", channel=10, note=35, time=120))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == {10}
+    synth = FakeSynth()
+    MidiSource(song, synth).read(44100)
+    assert all(msg.channel == 9 for msg in synth.sent)
+
+
+def test_xg_and_gm2_drum_bank_select_is_routed_to_percussion(tmp_path):
+    p = tmp_path / "xg_drums.mid"
+    midi = mido.MidiFile(ticks_per_beat=480)
+    tr = midi.add_track("Bottom Synth")
+    tr.append(mido.Message("control_change", channel=11, control=0, value=127, time=0))
+    tr.append(mido.Message("program_change", channel=11, program=25, time=0))
+    tr.append(mido.Message("note_on", channel=11, note=36, velocity=100, time=0))
+    tr.append(mido.Message("note_off", channel=11, note=36, time=120))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == {11}
+
+
+def test_gs_sysex_rhythm_part_is_routed_to_percussion(tmp_path):
+    p = tmp_path / "gs_drums.mid"
+    midi = mido.MidiFile(ticks_per_beat=480)
+    tr = midi.add_track("Part 11")
+    tr.append(mido.Message("sysex", data=(0x41, 0x10, 0x42, 0x12, 0x40, 0x1A, 0x15, 0x02, 0x00), time=0))
+    tr.append(mido.Message("note_on", channel=10, note=36, velocity=100, time=0))
+    tr.append(mido.Message("note_off", channel=10, note=36, time=120))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == {10}
+
+
+def test_word_boundary_prevents_false_percussion_match(tmp_path):
+    p = tmp_path / "bottom_bass.mid"
+    midi = mido.MidiFile(ticks_per_beat=480)
+    tr = midi.add_track("Bottom Bass")
+    tr.append(mido.Message("program_change", channel=2, program=33, time=0))
+    tr.append(mido.Message("note_on", channel=2, note=36, velocity=100, time=0))
+    tr.append(mido.Message("note_off", channel=2, note=36, time=120))
+    midi.save(p)
+
+    song = load_midi(str(p))
+    assert song.percussion_channels == set()
+
 def test_bad_file(tmp_path):
     p = tmp_path / "bad.mid"; p.write_bytes(b"nope")
     with pytest.raises(MidiLoadError): load_midi(str(p))

@@ -53,7 +53,8 @@ class LyricsView(QWidget):
         self.song_number: int | str | None = None
         self._countdown_pixmaps: dict[int, QPixmap] = _get_countdown_pixmaps()
         self.highlight_color = (settings.get("lyrics_highlight_color") if settings else None) or HIGHLIGHT
-        self.highlight_offset = float(settings.get("lyrics_highlight_offset") if settings else 0.15)
+        raw_offset = settings.get("lyrics_highlight_offset") if settings else 0.0
+        self.highlight_offset = float(0.0 if raw_offset is None else raw_offset)
         if settings and hasattr(settings, "add_listener"):
             settings.add_listener(self._on_setting_changed)
 

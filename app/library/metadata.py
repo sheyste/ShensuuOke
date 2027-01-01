@@ -1,6 +1,7 @@
 """Metadata extraction. Never raises: problems are reported in the 'error' field."""
 from __future__ import annotations
 import os
+import re
 
 MIDI_EXT = {".mid", ".midi", ".kar"}
 AUDIO_EXT = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
@@ -18,12 +19,43 @@ def kind_of(path: str):
     return None
 
 
-def _from_filename(path):
+_NUMBERED_RE = re.compile(r"^\s*(\d+)\s*-\s*(.+)$")
+_INVALID_FILENAME_RE = re.compile(r'[<>:"/\\|?*]+')
+
+
+def parse_song_filename(path: str) -> tuple[int | None, str, str]:
+    """Parse (song_number, title, artist) from a filename.
+
+    Numbered files use ``<num> - <Title> - <Artist>.ext``.
+    Unnumbered files use ``<Artist> - <Title>.ext``.
+    """
     stem = os.path.splitext(os.path.basename(path))[0].replace("_", " ").strip()
+    m = _NUMBERED_RE.match(stem)
+    if m and int(m.group(1)) > 0:
+        num = int(m.group(1))
+        rest = m.group(2).strip()
+        if " - " in rest:
+            title, artist = rest.rsplit(" - ", 1)
+            return num, title.strip(), artist.strip()
+        return num, rest, ""
     if " - " in stem:
         artist, title = stem.split(" - ", 1)
-        return title.strip(), artist.strip()
-    return stem, ""
+        return None, title.strip(), artist.strip()
+    return None, stem, ""
+
+
+def format_numbered_filename(song_number: int, title: str, artist: str, ext: str) -> str:
+    """Format a numbered karaoke filename as ``000001 - Title - Artist.ext``."""
+    clean_title = _INVALID_FILENAME_RE.sub(" ", (title or "").strip()).strip(" .") or "Unknown Title"
+    clean_artist = _INVALID_FILENAME_RE.sub(" ", (artist or "").strip()).strip(" .")
+    if clean_artist:
+        return f"{int(song_number):06d} - {clean_title} - {clean_artist}{ext}"
+    return f"{int(song_number):06d} - {clean_title}{ext}"
+
+
+def _from_filename(path):
+    _, title, artist = parse_song_filename(path)
+    return title, artist
 
 
 def index_metadata(path: str) -> dict:
@@ -32,17 +64,19 @@ def index_metadata(path: str) -> dict:
     This is used while adding a folder so a large MIDI collection can be
     indexed quickly.  Full metadata is filled in when the song is played.
     """
-    title, artist = _from_filename(path)
+    song_number, title, artist = parse_song_filename(path)
     ext = os.path.splitext(path)[1].lower()
     return {"filename": os.path.basename(path), "title": title, "artist": artist,
+            "song_number": song_number,
             "format": ext.lstrip(".").upper(), "duration": None, "has_lyrics": 0,
             "error": None}
 
 
 def read_metadata(path: str) -> dict:
     ext = os.path.splitext(path)[1].lower()
-    title, artist = _from_filename(path)
+    song_number, title, artist = parse_song_filename(path)
     info = {"filename": os.path.basename(path), "title": title, "artist": artist,
+            "song_number": song_number,
             "format": ext.lstrip(".").upper(), "duration": None, "has_lyrics": 0, "error": None}
     kind = kind_of(path)
     try:

@@ -44,12 +44,16 @@ MIGRATIONS = [
         id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL, is_default INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE library_folders (path TEXT PRIMARY KEY);
     """,
+    """
+    ALTER TABLE songs ADD COLUMN song_number INTEGER;
+    CREATE INDEX idx_songs_num ON songs(song_number);
+    """,
 ]
 
 SORT_COLUMNS = {"title": "s.title COLLATE NOCASE", "artist": "s.artist COLLATE NOCASE",
                 "duration": "s.duration", "format": "s.format", "added_at": "s.added_at",
                 "play_count": "s.play_count", "last_played": "s.last_played"}
-SONG_FIELDS = ("filename", "title", "artist", "format", "duration", "size", "mtime",
+SONG_FIELDS = ("filename", "title", "artist", "song_number", "format", "duration", "size", "mtime",
                "fingerprint", "has_lyrics", "error")
 
 
@@ -96,7 +100,7 @@ class Database:
 
     def _all(self, sql, params=()):
         with self._lock:
-            return [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+            return [dict(zip(r.keys(), tuple(r))) for r in self._conn.execute(sql, params).fetchall()]
 
     def _one(self, sql, params=()):
         rows = self._all(sql, params)
@@ -109,9 +113,9 @@ class Database:
     # ---- songs -------------------------------------------------------
     def get_song(self, song_id):
         sql = ("WITH numbered AS ("
-               "SELECT s.*, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC) AS song_number "
+               "SELECT s.id AS _nid, COALESCE(s.song_number, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC)) AS _num "
                "FROM songs s WHERE s.missing=0) "
-               "SELECT * FROM numbered WHERE id=? LIMIT 1")
+               "SELECT s.*, n._num AS song_number FROM songs s JOIN numbered n ON n._nid = s.id WHERE s.id=? LIMIT 1")
         row = self._one(sql, (song_id,))
         if row:
             return row
@@ -119,9 +123,9 @@ class Database:
 
     def get_song_by_path(self, path):
         sql = ("WITH numbered AS ("
-               "SELECT s.*, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC) AS song_number "
+               "SELECT s.id AS _nid, COALESCE(s.song_number, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC)) AS _num "
                "FROM songs s WHERE s.missing=0) "
-               "SELECT * FROM numbered WHERE path=? LIMIT 1")
+               "SELECT s.*, n._num AS song_number FROM songs s JOIN numbered n ON n._nid = s.id WHERE s.path=? LIMIT 1")
         row = self._one(sql, (path,))
         if row:
             return row
@@ -132,16 +136,22 @@ class Database:
         if not song_id:
             return None
         sql = ("WITH numbered AS ("
-               "SELECT s.id, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC) AS song_number "
+               "SELECT s.id AS _nid, COALESCE(s.song_number, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC)) AS _num "
                "FROM songs s WHERE s.missing=0) "
-               "SELECT song_number FROM numbered WHERE id=? LIMIT 1")
+               "SELECT _num AS song_number FROM numbered WHERE _nid=? LIMIT 1")
         row = self._one(sql, (int(song_id),))
         return row["song_number"] if row else None
 
-    def get_path_map(self, folder: str | None = None) -> dict[str, dict]:
-        """Return a mapping of path -> {id, path, size, mtime, missing, fingerprint}."""
+    def used_song_numbers(self) -> set[int]:
+        """Return all positive song numbers currently stored in the library."""
         with self._lock:
-            cursor = self._conn.execute("SELECT id, path, size, mtime, missing, fingerprint FROM songs")
+            rows = self._conn.execute("SELECT song_number FROM songs WHERE song_number IS NOT NULL AND song_number > 0").fetchall()
+            return {int(r[0]) for r in rows}
+
+    def get_path_map(self, folder: str | None = None) -> dict[str, dict]:
+        """Return a mapping of path -> {id, path, size, mtime, missing, fingerprint, song_number}."""
+        with self._lock:
+            cursor = self._conn.execute("SELECT id, path, size, mtime, missing, fingerprint, song_number FROM songs")
             rows = cursor.fetchall()
             if not folder:
                 return {r["path"]: dict(r) for r in rows}
@@ -235,9 +245,9 @@ class Database:
             order = f"{SORT_COLUMNS.get(sort, SORT_COLUMNS['title'])} {direction}, s.id ASC"
         numbered_filter = " WHERE s.missing=0" if not include_missing else ""
         sql = ("WITH numbered AS ("
-               f"SELECT s.*, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC) AS song_number "
+               f"SELECT s.id AS _nid, COALESCE(s.song_number, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC)) AS _num "
                f"FROM songs s{numbered_filter}) "
-               "SELECT s.* FROM numbered s" +
+               "SELECT s.*, n._num AS song_number FROM songs s JOIN numbered n ON n._nid = s.id" +
                (" WHERE " + " AND ".join(where) if where else "") +
                f" ORDER BY {order}")
         if limit:
@@ -274,9 +284,9 @@ class Database:
         if number < 1:
             return None
         sql = ("WITH numbered AS ("
-               "SELECT s.*, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC) AS song_number "
+               "SELECT s.id AS _nid, COALESCE(s.song_number, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC)) AS _num "
                "FROM songs s WHERE s.missing=0) "
-               "SELECT * FROM numbered WHERE song_number=? LIMIT 1")
+               "SELECT s.*, n._num AS song_number FROM songs s JOIN numbered n ON n._nid = s.id WHERE n._num=? LIMIT 1")
         return self._one(sql, (int(number),))
 
     def list_remote_songs(self, search="", limit=30, offset=0, shuffle=True, seed=None):
@@ -300,14 +310,14 @@ class Database:
             mult += 1
         quad = (s_val % 997 + 13)
         order_clause = (
-            f"((s.song_number * {mult} + s.song_number * s.song_number * {quad} + {s_val}) % 2147483647)"
+            f"((n._num * {mult} + n._num * n._num * {quad} + {s_val}) % 2147483647)"
             if (shuffle and not search.strip())
-            else "s.song_number"
+            else "n._num"
         )
         sql = ("WITH numbered AS ("
-               "SELECT s.*, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC) AS song_number "
+               "SELECT s.id AS _nid, COALESCE(s.song_number, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC)) AS _num "
                "FROM songs s WHERE s.missing=0) "
-               "SELECT * FROM numbered s" +
+               "SELECT s.*, n._num AS song_number FROM songs s JOIN numbered n ON n._nid = s.id" +
                (" WHERE " + " AND ".join(where) if where else "") +
                f" ORDER BY {order_clause} LIMIT ? OFFSET ?")
         return self._all(sql, params + [int(limit), max(0, int(offset))])
@@ -400,7 +410,7 @@ class Database:
         numbered_filter = " WHERE s.missing=0" if not include_missing else ""
         missing_clause = " AND s.missing=0" if not include_missing else ""
         sql = ("WITH numbered AS ("
-               f"SELECT s.*, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC) AS song_number "
+               f"SELECT s.*, COALESCE(s.song_number, ROW_NUMBER() OVER (ORDER BY s.title COLLATE NOCASE, s.id ASC)) AS song_number "
                f"FROM songs s{numbered_filter}) "
                "SELECT s.*, ps.id AS entry_id, ps.position AS position FROM playlist_songs ps "
                f"JOIN numbered s ON s.id=ps.song_id WHERE ps.playlist_id=?{missing_clause} ORDER BY ps.position")
